@@ -42,7 +42,9 @@ const STATUS  = "7d1a0003-3c5e-4b8f-9a42-6b616c690001";
 const SOURCES = {
   SCHOOL: ["school"], CITYHALL: ["city hall", "cityhall"], HOSPITAL: ["hospital"],
   DRUGSTORE: ["drug store", "drugstore", "pharmacy"], MALL: ["mall", "them all"],
-  RESIDENTIAL: ["residential area", "residential"], PARK: ["park"],
+  RESIDENTIAL1: ["residential area one", "residential one", "residential area won"],
+  RESIDENTIAL2: ["residential area two", "residential two", "residential area too", "residential area to"],
+  PARK: ["park"],
   MARKET: ["market", "supermarket", "super market"]
 };
 const WASTE = {
@@ -52,14 +54,14 @@ const WASTE = {
   COMPOSTING: ["composting area", "composting", "biodegradable"]
 };
 const NAMES = { SCHOOL:"School", CITYHALL:"City Hall", HOSPITAL:"Hospital", DRUGSTORE:"Drug store",
-  MALL:"Mall", RESIDENTIAL:"Residential area", PARK:"Park", MARKET:"Market", TREATMENT:"Waste treatment area",
+  MALL:"Mall", RESIDENTIAL1:"Residential area 1", RESIDENTIAL2:"Residential area 2", PARK:"Park", MARKET:"Market", TREATMENT:"Waste treatment area",
   RECYCLING:"Recycling area", LANDFILL:"Landfill", COMPOSTING:"Composting area", EXIT:"Exit", START:"Start", STOP:"Stop" };
 
 const $ = id => document.getElementById(id);
 let state = "", device, commandChar, recognizer, listening = false, sending = false, wakeLock, connecting = false;
 
 function clean(text) {
-  return text.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  return text.toLowerCase().replace(/\b1\b/g, " one ").replace(/\b2\b/g, " two ").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 // A place counts only after "go to" / "to the" / "bring the waste to", or when said alone.
@@ -94,8 +96,8 @@ function showState(value) {
   const text = {
     START: ["Say “Start”", "Or “Prepare”."],
     WAKE: ["Waking up", "The LEDs blink 3 times."],
-    SOURCE1: ["Say “Go to the …”", "School, City hall, Hospital, Drug store, Mall, Residential area, Park, Market"],
-    SOURCE: ["Say “Go to the …” or “Exit”", "School, City hall, Hospital, Drug store, Mall, Residential area, Park, Market"],
+    SOURCE1: ["Say “Go to the …”", "School, City hall, Hospital, Drug store, Mall, Residential area 1 or 2, Park, Market"],
+    SOURCE: ["Say “Go to the …” or “Exit”", "School, City hall, Hospital, Drug store, Mall, Residential area 1 or 2, Park, Market"],
     WASTE: ["Say “Bring the waste to the …”", "Waste treatment area, Recycling area, Landfill, Composting area"],
     DONE: ["Finished", "Press RST on the robot to start again."],
     STOPPED: ["Stopped", "Press RST on the robot to start again."]
