@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kali Mission Voice</title>
+<style>
+  :root { color-scheme: dark; --bg:#10151c; --panel:#1b232d; --text:#f2f5f8; --dim:#a9b5c2; --go:#5fd38d; --bad:#ff8a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:18px/1.45 system-ui,sans-serif; }
+  main { max-width:520px; margin:auto; padding:20px 16px 32px; display:grid; gap:16px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h1 { font-size:18px; margin:0; }
+  #link { color:var(--dim); font-size:16px; } #link.on { color:var(--go); }
+  section { background:var(--panel); border-radius:12px; padding:18px; }
+  #step { font-size:30px; line-height:1.2; font-weight:700; margin:0 0 8px; }
+  #hint { margin:0; color:var(--dim); }
+  #heard { font-size:22px; margin:0; overflow-wrap:anywhere; }
+  #result { margin:6px 0 0; color:var(--dim); } #result.ok { color:var(--go); } #result.bad { color:var(--bad); }
+  button { font:inherit; min-height:48px; border:0; border-radius:10px; padding:10px 14px; background:#2d3948; color:var(--text); }
+  button:focus-visible, summary:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+  #connect { background:var(--go); color:#08160e; font-weight:700; font-size:20px; min-height:60px; }
+  #connect[hidden] { display:none; }
+  #tests { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  summary { padding:6px 0; color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Kali Mission Voice</h1><span id="link">Not connected</span></header>
+  <section aria-live="polite"><p id="step">Connect the robot</p><p id="hint">Turn on the robot, then tap Connect and choose KALI-MISSION.</p></section>
+  <button id="connect">Connect</button>
+  <section><p id="heard">Microphone is off</p><p id="result"></p></section>
+  <details><summary>Test buttons (practice only)</summary><div id="tests"></div></details>
+</main>
+<script>
+const SERVICE = "7d1a0001-3c5e-4b8f-9a42-6b616c690001";
+const COMMAND = "7d1a0002-3c5e-4b8f-9a42-6b616c690001";
+const STATUS  = "7d1a0003-3c5e-4b8f-9a42-6b616c690001";
+
+// Add a spelling here if the phone keeps writing a place differently.
+const SOURCES = {
+  SCHOOL: ["school"], CITYHALL: ["city hall", "cityhall"], HOSPITAL: ["hospital"],
+  DRUGSTORE: ["drug store", "drugstore", "pharmacy"], MALL: ["mall", "them all"],
+  RESIDENTIAL: ["residential area", "residential"], PARK: ["park"],
+  MARKET: ["market", "supermarket", "super market"]
+};
+const WASTE = {
+  TREATMENT: ["waste treatment area", "treatment area", "treatment", "hazardous"],
+  RECYCLING: ["recycling area", "recycling", "recyclable"],
+  LANDFILL: ["sanitary landfill", "landfill", "land fill", "residual"],
+  COMPOSTING: ["composting area", "composting", "biodegradable"]
+};
+const NAMES = { SCHOOL:"School", CITYHALL:"City Hall", HOSPITAL:"Hospital", DRUGSTORE:"Drug store",
+  MALL:"Mall", RESIDENTIAL:"Residential area", PARK:"Park", MARKET:"Market", TREATMENT:"Waste treatment area",
+  RECYCLING:"Recycling area", LANDFILL:"Landfill", COMPOSTING:"Composting area", EXIT:"Exit", START:"Start", STOP:"Stop" };
+
+const $ = id => document.getElementById(id);
+let state = "", device, commandChar, recognizer, listening = false, sending = false, wakeLock, connecting = false;
+
+function clean(text) {
+  return text.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// A place counts only after "go to" / "to the" / "bring the waste to", or when said alone.
+function findPlace(text, places) {
+  const found = Object.keys(places).filter(code => places[code].some(words =>
+    text === words || new RegExp("\\b(go to|to the|bring the waste to|to)( the)? " + words + "$").test(text)));
+  return found.length === 1 ? found[0] : null;
+}
+
+function understand(raw, now) {
+  const text = clean(raw);
+  if (/^(robot )?stop$/.test(text)) return "STOP";
+  if (now === "START") return /^(start|prepare)$/.test(text) ? "START" : null;
+  if (now === "SOURCE" && text === "exit") return "EXIT";
+  if (now === "SOURCE" || now === "SOURCE1") return findPlace(text.replace("go to them all", "go to the mall"), SOURCES);
+  if (now === "WASTE") return findPlace(text, WASTE);
+  return null;
+}
+
+// Trust the phone's first guess. Otherwise accept only if all matching guesses agree.
+function choose(guesses, now) {
+  const codes = guesses.map(g => understand(g, now));
+  if (codes[0]) return codes[0];
+  const others = [...new Set(codes.filter(Boolean))];
+  return others.length === 1 ? others[0] : null;
+}
+
+function showResult(text, kind = "") { $("result").textContent = text; $("result").className = kind; }
+
+function showState(value) {
+  state = value;
+  const text = {
+    START: ["Say “Start”", "Or “Prepare”."],
+    WAKE: ["Waking up", "The LEDs blink 3 times."],
+    SOURCE1: ["Say “Go to the …”", "School, City hall, Hospital, Drug store, Mall, Residential area, Park, Market"],
+    SOURCE: ["Say “Go to the …” or “Exit”", "School, City hall, Hospital, Drug store, Mall, Residential area, Park, Market"],
+    WASTE: ["Say “Bring the waste to the …”", "Waste treatment area, Recycling area, Landfill, Composting area"],
+    DONE: ["Finished", "Press RST on the robot to start again."],
+    STOPPED: ["Stopped", "Press RST on the robot to start again."]
+  }[value];
+  if (text) { $("step").textContent = text[0]; $("hint").textContent = text[1]; }
+  else if (value.startsWith("GO:")) {
+    $("step").textContent = "Going to: " + (NAMES[value.slice(3)] || value.slice(3));
+    $("hint").textContent = "Only “Stop” works while the robot is moving.";
+  }
+}
+
+async function send(code) {
+  if (!commandChar || sending) return;
+  sending = true;
+  try {
+    await commandChar.writeValueWithResponse(new TextEncoder().encode(code));
+    showResult("Sent: " + NAMES[code], "ok");
+  } catch (error) {
+    showResult("Not sent. Say it again.", "bad");
+  }
+  sending = false;
+}
+
+function startListening() {
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (listening || !Speech) return;
+  listening = true;
+  recognizer = new Speech();
+  recognizer.lang = "en-US";
+  recognizer.maxAlternatives = 5;
+  recognizer.interimResults = false;
+  recognizer.onstart = () => { if ($("heard").textContent.startsWith("Microphone")) $("heard").textContent = "Listening…"; };
+  recognizer.onresult = event => {
+    const result = event.results[event.results.length - 1];
+    if (!result.isFinal) return;
+    const guesses = Array.from(result, r => r.transcript);
+    $("heard").textContent = "Heard: " + guesses[0];
+    const code = choose(guesses, state);
+    if (code) send(code); else showResult("Ignored. Not a choice right now.", "bad");
+  };
+  recognizer.onerror = event => {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      listening = false;
+      $("heard").textContent = "Microphone is blocked";
+      showResult("Allow the microphone for this page in Chrome, then reload.", "bad");
+    } else if (event.error === "network") showResult("No internet. Turn on mobile data.", "bad");
+  };
+  recognizer.onend = () => { if (listening) setTimeout(listenAgain, 300); };
+  listenAgain();
+}
+function listenAgain() {
+  if (!listening || document.hidden) return;
+  try { recognizer.start(); } catch (error) { /* already running */ }
+}
+
+async function keepScreenOn() {
+  try { wakeLock = await navigator.wakeLock.request("screen"); } catch (error) { /* not available */ }
+}
+
+async function openLink() {
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService(SERVICE);
+  const statusChar = await service.getCharacteristic(STATUS);
+  const command = await service.getCharacteristic(COMMAND);
+  statusChar.addEventListener("characteristicvaluechanged", e => showState(new TextDecoder().decode(e.target.value)));
+  await statusChar.startNotifications();
+  showState(new TextDecoder().decode(await statusChar.readValue()));
+  commandChar = command;
+  $("link").textContent = "Connected"; $("link").className = "on";
+  $("connect").hidden = true;
+}
+
+async function reconnect() {
+  commandChar = null;
+  $("link").textContent = "Reconnecting…"; $("link").className = "";
+  if (connecting) return;
+  connecting = true;
+  for (let i = 0; i < 20 && !commandChar; i++) {
+    try { await openLink(); } catch (error) { await new Promise(r => setTimeout(r, 1000)); }
+  }
+  connecting = false;
+  if (!commandChar) { $("link").textContent = "Not connected"; $("connect").hidden = false; }
+}
+
+$("connect").onclick = async () => {
+  try {
+    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    device.ongattserverdisconnected = reconnect;
+    $("link").textContent = "Connecting…";
+    await openLink();
+    startListening();
+    keepScreenOn();
+  } catch (error) {
+    $("link").textContent = "Not connected";
+    showResult(error.name === "NotFoundError" ? "No robot chosen. Tap Connect again." : "Could not connect: " + error.message, "bad");
+  }
+};
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && device) { keepScreenOn(); listenAgain(); }
+});
+
+for (const code of ["START", ...Object.keys(SOURCES), ...Object.keys(WASTE), "EXIT", "STOP"]) {
+  const button = document.createElement("button");
+  button.textContent = NAMES[code];
+  button.onclick = () => commandChar ? send(code) : showResult("Connect the robot first.", "bad");
+  $("tests").append(button);
+}
+
+if (!navigator.bluetooth || !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+  $("connect").disabled = true;
+  $("step").textContent = "Open this in Chrome on Android";
+  $("hint").textContent = "The page also needs an address that starts with https.";
+}
+</script>
+</body>
+</html>
